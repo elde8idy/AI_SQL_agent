@@ -1,0 +1,9 @@
+fastapi
+groq
+pandas
+plotly
+pydantic
+psycopg[binary]
+python-dotenv
+streamlit
+uvicorn
