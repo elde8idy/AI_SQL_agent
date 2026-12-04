@@ -24,7 +24,7 @@ from app.agent.agent import answer_question
 from app.config import ConfigError, get_settings
 from app.database.connection import ping
 from app.database.schema import schema_text, table_names
-from app.services.visualization import build_chart
+from app.services.visualization import chart_for
 
 st.set_page_config(page_title="Ask the company data", page_icon="📊", layout="wide")
 
@@ -71,23 +71,36 @@ question = st.text_input(
 if st.button("Run", type="primary") and question.strip():
     with st.spinner("Writing the query..."):
         try:
-            answer = answer_question(question)
+            # The answer is kept in session state because Streamlit reruns this
+            # whole file on every widget interaction: without this, changing the
+            # chart type below would throw the answer away and show a blank page.
+            st.session_state["answer"] = answer_question(question)
         except Exception as error:
+            st.session_state.pop("answer", None)
             st.error(f"Could not answer that: {error}")
             st.stop()
 
+answer = st.session_state.get("answer")
+
+if answer is not None:
     st.code(answer.sql, language="sql")
 
     if answer.rows.empty:
         st.info("That query returned no rows.")
-        st.stop()
-
-    st.dataframe(answer.rows, hide_index=True)
-
-    figure = build_chart(answer.rows)
-    if figure is None:
-        st.caption("No chart for this shape of result. The table is the answer.")
     else:
-        st.plotly_chart(figure)
+        st.dataframe(answer.rows, hide_index=True)
 
-    st.caption(f"{len(answer.rows)} rows, {answer.attempts} attempt(s) to get the SQL right.")
+        chart_type = st.radio(
+            "Chart type",
+            options=["auto", "line", "bar", "pie"],
+            horizontal=True,
+            key="chart_type",
+        )
+
+        chart = chart_for(answer.rows, chart_type)
+        if chart.figure is None:
+            st.caption(chart.reason)
+        else:
+            st.plotly_chart(chart.figure)
+
+        st.caption(f"{len(answer.rows)} rows, {answer.attempts} attempt(s) to get the SQL right.")
