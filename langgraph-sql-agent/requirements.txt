@@ -1,0 +1,10 @@
+fastapi
+groq
+langgraph>=1.0,<2
+pandas
+plotly
+pydantic
+psycopg[binary]
+python-dotenv
+streamlit
+uvicorn
