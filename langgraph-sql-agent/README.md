@@ -1,101 +1,130 @@
-# AI SQL Agent — LangGraph
+# AI SQL Agent: LangGraph
 
-Ask questions in plain English and get answers from a PostgreSQL sales database. The agent uses a language model to generate SQL, validates the query before execution, and returns the results as a table and chart.
+An AI-powered data analyst that allows users to query PostgreSQL databases using natural language.
 
-This project implements the agent using **LangGraph**. A separate version in the same repository uses a hand-written loop. Both versions share the same core components: the SQL guard, database executor, schema loader, and user interface. The main difference is how the workflow is orchestrated.
+Instead of writing SQL manually, users can ask questions in plain English. The agent uses a Groq language model to generate SQL queries, validates them, executes them against the database, and presents the results in structured tables and visual charts.
 
-In this version, LangGraph manages each question through a state graph with four nodes, conditional routing, and a bounded retry mechanism.
+Built with **LangGraph**, the system uses a state-driven workflow to manage SQL generation, validation, execution, and automatic error recovery.
+
+This repository also includes a separate `loop-sql-agent` implementation, which solves the same problem using a traditional Python control loop, allowing both approaches to be compared.
+
+## Features
+
+- **Natural Language to SQL:** Convert plain-English questions into executable PostgreSQL queries.
+- **LangGraph Workflow:** Manage the agent's execution through a structured graph of specialized nodes.
+- **SQL Validation:** Validate generated queries before execution.
+- **Automatic Error Recovery:** Retry failed queries using previous SQL and error feedback.
+- **PostgreSQL Integration:** Retrieve live data from a PostgreSQL database.
+- **Data Visualization:** Automatically generate charts based on query results.
+- **FastAPI Backend:** Expose the agent through REST API endpoints.
+- **Interactive Web Interface:** Submit questions and explore query results through a browser.
+- **Execution Safety:** Use read-only database transactions, statement timeouts, and result limits.
 
 ## How It Works
 
-```text
-START
-  |
-  v
-generate_sql
-  |
-  v
-validate_sql
-  |
-  +---- Invalid ----> repair
-  |                    |
-  v                    v
-execute_sql        generate_sql
-  |                 (retry)
-  +---- Error ------> repair
-  |
-  v
- END
-```
+The agent follows a graph-based workflow consisting of four main nodes:
 
-### Workflow Nodes
+1. **generate_sql:** Receives the user's question and database schema, then generates an SQL query using the Groq LLM.
+2. **validate:** Checks that the generated query is a single read-only SQL statement.
+3. **execute:** Runs the validated query against PostgreSQL and stores the returned results.
+4. **repair:** Captures validation or execution errors and provides feedback to the model to generate a corrected query.
 
-- **generate_sql:** Sends the user's question and database schema to the language model to generate a PostgreSQL query. On retries, it also includes the previous SQL query and its error message.
-- **validate_sql:** Checks the generated SQL before it reaches the database. Rejected queries are routed to the repair node.
-- **execute_sql:** Executes the validated query and returns the results as a Pandas DataFrame. Database errors are passed to the repair node.
-- **repair:** Saves the failed SQL query and its error message as feedback for the next generation attempt.
+LangGraph manages the transitions between nodes using conditional edges. If a query fails, the workflow routes back for another generation attempt.
 
-The retry mechanism is bounded by `MAX_ATTEMPTS = 2`, meaning the agent can generate at most two SQL queries per question. If both attempts fail, the workflow ends and the caller receives the final error.
+The retry mechanism is limited to `MAX_ATTEMPTS = 2` to prevent endless execution loops.
 
-### Shared State
+### Workflow Diagram
 
-All nodes communicate through a shared `AgentState` object containing seven fields:
+![LangGraph Workflow](docs/langgraph-workflow.png)
 
-- `question`: The original user question.
-- `sql`: The current generated SQL query.
-- `previous_sql`: The previously failed SQL query.
-- `rows`: The query results as a Pandas DataFrame.
-- `error`: The latest validation or execution exception.
-- `feedback`: The error message provided to the model during a retry.
-- `attempts`: The number of SQL generation attempts.
+## Shared State
 
-Each node returns only the state fields it needs to update. LangGraph merges those updates into the shared state.
+LangGraph passes a shared state between nodes, allowing each node to access the information it needs and return only the fields it updates.
+
+| Field | Description |
+|---|---|
+| `question` | Original question provided by the user |
+| `sql` | Currently generated SQL query |
+| `previous_sql` | Previous SQL query that failed |
+| `rows` | Query results stored as a Pandas DataFrame |
+| `error` | Error returned during validation or execution |
+| `feedback` | Error details provided to the model during retry |
+| `attempts` | Number of SQL generation attempts |
 
 ## Project Structure
 
-| Path | Description |
+```text
+langgraph-sql-agent/
+├── app/
+│   ├── agent/
+│   │   ├── graph.py
+│   │   ├── nodes.py
+│   │   ├── prompts.py
+│   │   └── state.py
+│   ├── database/
+│   │   ├── connection.py
+│   │   ├── executor.py
+│   │   └── schema.py
+│   ├── services/
+│   │   └── visualization.py
+│   ├── api.py
+│   ├── config.py
+│   └── main.py
+├── data/
+│   ├── load_data.py
+│   └── seed.sql
+├── docs/
+│   └── langgraph-workflow.png
+├── frontend/
+│   └── index.html
+├── scripts/
+│   └── draw_graph.py
+├── .env.example
+├── requirements.txt
+└── README.md
+```
+
+## Main Components
+
+| File | Responsibility |
 |---|---|
-| `app/config.py` | Loads application settings from `.env`, including the database URL, Groq API key, and model name. |
-| `app/agent/state.py` | Defines the `AgentState` TypedDict shared between graph nodes. |
-| `app/agent/prompts.py` | Contains the system instructions and user prompt builder. |
-| `app/agent/nodes.py` | Implements the four workflow nodes: SQL generation, validation, execution, and repair. |
-| `app/agent/graph.py` | Defines the LangGraph workflow, conditional routing, retry limit, and `answer_question()` entry point. |
-| `app/database/schema.py` | Reads PostgreSQL table and column metadata and formats it for the model. |
-| `app/database/connection.py` | Manages PostgreSQL connections and database health checks. |
-| `app/database/executor.py` | Validates and executes SQL queries using read-only transactions, statement timeouts, and a row limit. |
-| `app/api.py` | Provides the FastAPI application and `/ask` endpoint. |
-| `app/main.py` | Provides the command-line interface. |
-| `frontend/index.html` | Web interface for submitting questions and displaying SQL, results, and charts. |
-| `data/seed.sql` | Creates the sample database tables and inserts sample data. |
-| `data/load_data.py` | Loads the sample data into PostgreSQL. |
-| `requirements.txt` | Lists the Python dependencies. |
-| `.env.example` | Provides the required environment variable names and example values. |
+| `graph.py` | Defines and compiles the LangGraph workflow, conditional routing, and retry mechanism |
+| `nodes.py` | Implements SQL generation, validation, execution, and repair logic |
+| `state.py` | Defines the shared state used throughout the workflow |
+| `prompts.py` | Builds LLM prompts using the user's question, database schema, and retry feedback |
+| `connection.py` | Handles PostgreSQL connections and database availability checks |
+| `schema.py` | Retrieves database tables and columns and converts the schema into prompt-friendly text |
+| `executor.py` | Validates read-only SQL queries, executes them with statement timeouts, and limits returned rows |
+| `visualization.py` | Selects and generates charts based on query result structure |
+| `api.py` | Provides FastAPI endpoints and serves the frontend |
+| `main.py` | Provides a command-line interface for running the agent |
 
 ## Requirements
 
-- Python 3.11 or newer
+- Python 3.11 or higher
 - PostgreSQL
-- A database named `company`
-- A Groq API key
+- Groq API key
 
 ## Setup
 
-Clone the repository and navigate to the project directory.
+### 1. Clone the Repository
 
-Create and activate a virtual environment:
+```powershell
+git clone https://github.com/elde8idy/AI_SQL_agent
+cd AI_SQL_agent/langgraph-sql-agent
+```
+
+### 2. Install Dependencies
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\Activate.ps1
-```
-
-Install the dependencies:
-
-```powershell
 pip install -r requirements.txt
 ```
 
-Create a `.env` file based on `.env.example` and configure your environment variables:
+### 3. Configure Environment Variables
+
+Copy `.env.example` to `.env` and configure the required credentials:
 
 ```env
 DATABASE_URL=postgresql://postgres:YOUR_PASSWORD@localhost:5432/company
@@ -103,27 +132,27 @@ GROQ_API_KEY=your_groq_api_key
 MODEL=openai/gpt-oss-120b
 ```
 
-Make sure PostgreSQL is running and the `company` database exists.
+### 4. Prepare the Database
 
-Load the sample data:
+Create a PostgreSQL database named `company`, then load the sample data:
 
 ```powershell
 python data/load_data.py
 ```
 
-Run the data-loading script against a development database: it creates and populates the sample tables.
-
-## Running the Agent
+## Running the Application
 
 ### Command-Line Interface
-
-Ask a question directly from the terminal:
 
 ```powershell
 python -m app.main "top 5 customers by total spending"
 ```
 
-### Web Interface and API
+If no question is provided, the application prompts the user to enter one.
+
+The CLI displays the generated SQL, query results, and selected chart type.
+
+### Web Application
 
 Start the FastAPI server:
 
@@ -131,46 +160,62 @@ Start the FastAPI server:
 uvicorn app.api:app --reload
 ```
 
-Open the application:
+Open the application in your browser:
 
-- Web interface: http://localhost:8000
-- API documentation: http://localhost:8000/docs
-- Health check: http://localhost:8000/health
+```text
+http://127.0.0.1:8000
+```
 
-## SQL Validation and Execution
+### API Endpoints
 
-The model's generated SQL is treated as untrusted input.
+| Endpoint | Method | Description |
+|---|---|---|
+| `/` | GET | Serves the web interface |
+| `/health` | GET | Checks PostgreSQL connectivity |
+| `/ask` | POST | Sends a natural-language question to the agent |
 
-Before execution, the validation layer checks that the query:
+Example request:
 
-- Starts with `SELECT` or `WITH`.
-- Contains only one SQL statement.
-- Does not contain recognized data-modification or restricted operations, such as `INSERT`, `UPDATE`, `DELETE`, `DROP`, `COPY`, `pg_read_file`, or `pg_sleep`.
+```json
+{
+  "question": "What are the top 5 customers by total sales?"
+}
+```
 
-The executor validates the query again before sending it to PostgreSQL. It also:
+The API response includes:
 
-- Runs queries inside a read-only transaction.
-- Applies a statement timeout.
-- Wraps the query in an outer `SELECT` with a configured row limit.
-- Returns the results as a Pandas DataFrame.
+- Original question
+- Generated SQL query
+- Result columns and rows
+- Number of returned rows
+- Number of generation attempts
 
-These checks provide multiple safeguards, but the SQL validation logic is not a complete security boundary. Database permissions should also be restricted to a read-only role.
+## Generate the Workflow Diagram
 
-## Testing Status
+The workflow diagram is generated directly from the compiled LangGraph structure.
 
-The graph has been executed from the command line against a PostgreSQL database using a valid Groq API key. A question was submitted, SQL was generated and executed, and the result was returned.
+To regenerate it after modifying the graph:
 
-The following areas still need verification:
+```powershell
+python scripts/draw_graph.py
+```
 
-- The complete web interface workflow.
-- The retry path after a validation or database error.
-- Rejection of write queries by the SQL guard.
-- Automated test coverage.
+The generated image is saved to:
 
-## Known Limitations
+```text
+docs/langgraph-workflow.png
+```
 
-The model does not currently receive explicit business definitions for order statuses or relative date expressions.
+## Tech Stack
 
-For example, a question such as *"What was the revenue last quarter?"* may produce a plausible but incorrect result if the model interprets the date range or order-status conditions differently from the intended business rules.
-
-For important financial results, review the generated SQL, especially its date and status filters, before relying on the returned number.
+| Category | Technologies |
+|---|---|
+| Language | Python |
+| LLM | Groq |
+| AI Framework | LangGraph |
+| Database | PostgreSQL |
+| Data Processing | Pandas |
+| Backend | FastAPI |
+| Visualization | Plotly |
+| Configuration | Environment Variables |
+| Version Control | Git & GitHub |
