@@ -1,4 +1,3 @@
-
 """The four nodes that power the SQL agent.
 
 Each node has one responsibility: read the current state, perform one task,
@@ -8,23 +7,25 @@ Nodes do not call each other or control the workflow. The graph defines
 execution order and routing through its edges in graph.py.
 """
 
-
 from groq import Groq
+
 from app.agent.prompts import SYSTEM_PROMPT, build_user_prompt
 from app.agent.state import AgentState
 from app.config import get_settings
-from database.executor import QueryRejected, clean_sql, run_query, validate
+from app.database.executor import QueryRejected, clean_sql, run_query, validate
 from app.database.schema import schema_text
 
 
 _client: Groq | None = None
 
-def _groq()-> Groq:
+
+def _groq() -> Groq:
     """Return a shared Groq client, creating it on first use."""
     global _client
 
     if _client is None:
-        _client =  Groq(api_key=get_settings().groq_api_key)
+        _client = Groq(api_key=get_settings().groq_api_key)
+
     return _client
 
 
@@ -37,14 +38,17 @@ def generate_sql(state: AgentState) -> dict:
 
     After generating a new query, previous error information is cleared.
     """
-    completion =_groq().chat.completions.create(
-        model= get_settings().model,
-        temperature= 0 ,
+    completion = _groq().chat.completions.create(
+        model=get_settings().model,
+        temperature=0,
         messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
             {
-                "role":"user",
-                "content":build_user_prompt(
+                "role": "system",
+                "content": SYSTEM_PROMPT,
+            },
+            {
+                "role": "user",
+                "content": build_user_prompt(
                     question=state["question"],
                     schema=schema_text(),
                     previous_sql=state.get("previous_sql"),
@@ -54,65 +58,59 @@ def generate_sql(state: AgentState) -> dict:
         ],
     )
 
-    content= completion.choices[0].message.content
+    content = completion.choices[0].message.content
+
     if not content or not content.strip():
         raise ValueError("The model returned an empty SQL query.")
 
     return {
         "sql": clean_sql(content),
-        "attempts":state.get("attempts")+1,
-        "error":None,
-        "feadback":None,
+        "attempts": state.get("attempts", 0) + 1,
+        "error": None,
+        "feedback": None,
     }
+
 
 def validate_sql(state: AgentState) -> dict:
     """Validate the generated SQL before allowing database execution.
-    
-        The validation function checks that the query is read-only,
-        starts with SELECT or WITH, and contains no forbidden operations.
-    
-        Validation failures are stored in the state so the graph can route
-        the workflow to the repair node instead of stopping execution.
-        """
 
+    If validation fails, store the error in the state so the graph
+    can route the query to the repair node.
+    """
     try:
-        return {"sql": validate(state["sql"])}
+        return {
+            "sql": validate(state["sql"]),
+        }
 
     except QueryRejected as error:
-        return {"error": error}
-
-
+        return {
+            "error": error,
+        }
 
 
 def execute_sql(state: AgentState) -> dict:
     """Execute the validated SQL query and return its results.
 
-    run_query() performs validation again, opens a read-only transaction,
-    applies a statement timeout, limits the returned rows, and converts
-    the results into a Pandas DataFrame.
-
-    Any execution exception is captured in the state so the graph
-    can route the workflow to the repair node.
+    If execution fails, store the exception in the state so the graph
+    can route the query to the repair node.
     """
-
     try:
-        return {"rows": run_query(state["sql"])}
+        return {
+            "rows": run_query(state["sql"]),
+        }
 
     except Exception as error:
-        return {"error": error}
-
+        return {
+            "error": error,
+        }
 
 
 def repair(state: AgentState) -> dict:
     """Prepare the state for another SQL generation attempt.
 
-    The failed query is saved as previous_sql, and its error is converted
-    into feedback for the next generation attempt.
-
-    This node does not generate SQL or decide whether another attempt
-    is allowed. Retry decisions are handled by the graph's routing logic.
+    Save the failed SQL and its error message so generate_sql
+    can use them as context when asking the model for a correction.
     """
-
     error = state.get("error")
 
     if error is None:
