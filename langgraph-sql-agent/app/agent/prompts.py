@@ -35,14 +35,14 @@ Rules:
 """
 
 def build_user_prompt(question: str,schema: str,previous_sql: str | None = None,error: str | None = None,) -> str:
-    """Build the user prompt with schema, question, and optional failed attempt."""
+    """Build the prompt with schema, question, and optional retry context."""
 
     parts = [
         f"Database Schema:\n{schema}",
         f"User Question:\n{question}",
     ]
 
-    if previous_sql or error:
+    if previous_sql and error:
         parts.append(
             f"Previous SQL Query:\n{previous_sql}\n\n"
             f"Error It Produced:\n{error}\n\n"

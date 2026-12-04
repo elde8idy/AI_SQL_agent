@@ -1,8 +1,5 @@
 """The graph: four nodes, three conditional edges, one bounded retry.
-
-This file is what replaced the if/else inside the old answer_question(). The
-steps are the same four steps; what changed is that the path between them is
-data. A routing function reads the state and returns the name of the next
+A routing function reads the state and returns the name of the next
 node, and LangGraph follows it.
 """
 
@@ -58,13 +55,13 @@ def build_graph():
     graph.add_edge("generate_sql", "validate")
 
     graph.add_conditional_edges(
-            "validate", after_validate, {"execute": "execute", "repair": "repair"}
+        "validate", after_validate, {"execute": "execute", "repair": "repair"}
         )
     graph.add_conditional_edges(
-            "execute", after_execute, {"repair": "repair", END: END}
+        "execute", after_execute, {"repair": "repair", END: END}
         )
     graph.add_conditional_edges(
-            "repair", after_repair, {"generate_sql": "generate_sql", END: END}
+        "repair", after_repair, {"generate_sql": "generate_sql", END: END}
         )
     return graph.compile()
 
