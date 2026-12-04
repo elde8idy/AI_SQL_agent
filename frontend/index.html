@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Ask the company data</title>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>
+<style>
+  :root {
+    --bg: #0b0f17;
+    --panel: #131a26;
+    --panel-2: #0f1621;
+    --line: #243044;
+    --text: #e6edf7;
+    --muted: #8fa1bb;
+    --accent: #4f8cff;
+    --accent-2: #7cc4ff;
+    --danger: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(1200px 600px at 20% -10%, #16233a 0%, var(--bg) 55%);
+    color: var(--text);
+    font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 40px 20px 80px; }
+  header h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.02em; }
+  header p { margin: 0 0 28px; color: var(--muted); }
+  .asker {
+    display: flex; gap: 10px; background: var(--panel);
+    border: 1px solid var(--line); border-radius: 14px; padding: 10px;
+  }
+  .asker input {
+    flex: 1; background: transparent; border: 0; outline: none;
+    color: var(--text); font-size: 15px; padding: 10px 12px;
+  }
+  .asker input::placeholder { color: #61708a; }
+  .asker button {
+    border: 0; border-radius: 10px; padding: 10px 20px; cursor: pointer;
+    background: linear-gradient(180deg, var(--accent), #3a6fd8);
+    color: #fff; font-weight: 600; font-size: 14px;
+  }
+  .asker button:disabled { opacity: 0.55; cursor: default; }
+  .status { margin-top: 14px; min-height: 20px; color: var(--muted); font-size: 13px; }
+  .status.error { color: var(--danger); }
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; margin-top: 18px; overflow: hidden;
+  }
+  .card h2 {
+    font-size: 12px; text-transform: uppercase; letter-spacing: 0.09em;
+    color: var(--muted); margin: 0; padding: 14px 16px 0; font-weight: 600;
+  }
+  .card .body { padding: 12px 16px 16px; }
+  pre.sql {
+    margin: 0; padding: 14px 16px; background: var(--panel-2);
+    border-radius: 10px; overflow-x: auto; font-size: 13px;
+    font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+    color: #b9d4ff; white-space: pre-wrap; word-break: break-word;
+  }
+  .tablebox { max-height: 420px; overflow: auto; border-radius: 10px; border: 1px solid var(--line); }
+  table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+  th, td { padding: 8px 12px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th {
+    position: sticky; top: 0; background: #17202e; color: var(--muted);
+    font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em;
+  }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .chartbar { display: flex; gap: 6px; padding: 0 16px 12px; flex-wrap: wrap; }
+  .chartbar button {
+    background: var(--panel-2); color: var(--muted); border: 1px solid var(--line);
+    border-radius: 999px; padding: 6px 14px; font-size: 12.5px; cursor: pointer;
+  }
+  .chartbar button.on { color: #fff; border-color: var(--accent); background: #1b2c4a; }
+  #chart { min-height: 380px; }
+  .note { color: var(--muted); font-size: 13px; padding: 0 16px 16px; }
+  .hidden { display: none; }
+  .meta { color: var(--muted); font-size: 12.5px; padding: 0 16px 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Ask the company data</h1>
+    <p>A question in, a SQL query, a table and a chart out.</p>
+  </header>
+
+  <div class="asker">
+    <input id="q" type="text" autocomplete="off" spellcheck="false"
+           placeholder="Which 5 products made the most money last quarter?" />
+    <button id="go">Ask</button>
+  </div>
+  <div id="status" class="status"></div>
+
+  <div id="sqlcard" class="card hidden">
+    <h2>SQL</h2>
+    <div class="body"><pre id="sql" class="sql"></pre></div>
+  </div>
+
+  <div id="tablecard" class="card hidden">
+    <h2>Result</h2>
+    <div class="body"><div class="tablebox"><table id="table"></table></div></div>
+    <div id="meta" class="meta"></div>
+  </div>
+
+  <div id="chartcard" class="card hidden">
+    <h2>Chart</h2>
+    <div class="chartbar" id="chartbar">
+      <button data-type="auto">auto</button>
+      <button data-type="line">line</button>
+      <button data-type="bar">bar</button>
+      <button data-type="pie">pie</button>
+    </div>
+    <div id="chart"></div>
+    <div id="chartnote" class="note hidden"></div>
+  </div>
+</div>
+
+<script>
+// ---------------------------------------------------------------- chart rules
+// The same rules as app/services/visualization.py, so the page and the
+// Streamlit screen never disagree about what a chart should be.
+var CAPS = { bar: 40, line: 120, pie: 12 };
+
+function isNumericValue(value) {
+  if (value === null || value === undefined || value === "") return false;
+  if (typeof value === "number") return true;
+  return !isNaN(Number(value)) && String(value).trim() !== "";
+}
+
+function isDateValue(value) {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}/.test(value);
+}
+
+function chartColumns(columns, rows) {
+  var numeric = [];
+  var labels = [];
+  for (var i = 0; i < columns.length; i++) {
+    var name = columns[i];
+    var values = rows.map(function (row) { return row[name]; })
+      .filter(function (v) { return v !== null && v !== undefined && v !== ""; });
+    var allNumeric = values.length > 0 && values.every(isNumericValue);
+    if (allNumeric) numeric.push(name); else labels.push(name);
+  }
+  return { numeric: numeric, labels: labels };
+}
+
+function resolveChartType(columns, rows, requested) {
+  if (["auto", "line", "bar", "pie"].indexOf(requested) === -1) requested = "auto";
+  if (requested !== "auto") return requested;
+  var labels = chartColumns(columns, rows).labels;
+  if (!labels.length) return "bar";
+  var sample = rows.map(function (row) { return row[labels[0]]; })
+    .filter(function (v) { return v !== null && v !== undefined && v !== ""; });
+  return sample.length && sample.every(isDateValue) ? "line" : "bar";
+}
+
+function chartFor(columns, rows, requested) {
+  if (rows.length < 2) {
+    return { reason: "One row is a number, not a chart. The table is the answer." };
+  }
+  var split = chartColumns(columns, rows);
+  if (!split.numeric.length || !split.labels.length) {
+    return { reason: "This result has no label column and number column to chart. The table is the answer." };
+  }
+  var x = split.labels[0];
+  var y = split.numeric[0];
+  var kind = resolveChartType(columns, rows, requested);
+
+  var hasNegative = rows.some(function (row) { return Number(row[y]) < 0; });
+  if (kind === "pie" && hasNegative) kind = "bar";
+
+  var cap = CAPS[kind];
+  if (rows.length > cap) {
+    return { reason: rows.length + " rows is more than the " + cap + " a " + kind +
+      " chart can show and stay readable. The table is the answer." };
+  }
+
+  var xs = rows.map(function (row) { return row[x]; });
+  var ys = rows.map(function (row) { return Number(row[y]); });
+  return { kind: kind, x: x, y: y, xs: xs, ys: ys };
+}
+
+function tracesFor(spec) {
+  if (spec.kind === "pie") {
+    return [{ type: "pie", labels: spec.xs, values: spec.ys, hole: 0.45,
+              textinfo: "percent", marker: { line: { color: "#0b0f17", width: 2 } } }];
+  }
+  if (spec.kind === "line") {
+    return [{ type: "scatter", mode: "lines+markers", x: spec.xs, y: spec.ys,
+              line: { color: "#4f8cff", width: 3 }, marker: { size: 7, color: "#7cc4ff" } }];
+  }
+  return [{ type: "bar", x: spec.xs, y: spec.ys, marker: { color: "#4f8cff" } }];
+}
+
+function layoutFor(spec) {
+  return {
+    paper_bgcolor: "rgba(0,0,0,0)",
+    plot_bgcolor: "rgba(0,0,0,0)",
+    font: { color: "#c9d6ea", size: 12 },
+    margin: { l: 60, r: 24, t: 16, b: 60 },
+    xaxis: { title: spec.kind === "pie" ? "" : spec.x, gridcolor: "#1e2a3c", zeroline: false,
+             automargin: true, tickangle: spec.kind === "bar" ? -25 : 0 },
+    yaxis: { title: spec.kind === "pie" ? "" : spec.y, gridcolor: "#1e2a3c", zeroline: false,
+             automargin: true },
+    bargap: 0.25,
+    showlegend: false
+  };
+}
+
+// ---------------------------------------------------------------- the page
+function init() {
+  var input = document.getElementById("q");
+  var button = document.getElementById("go");
+  var status = document.getElementById("status");
+  var sqlCard = document.getElementById("sqlcard");
+  var sqlPre = document.getElementById("sql");
+  var tableCard = document.getElementById("tablecard");
+  var table = document.getElementById("table");
+  var meta = document.getElementById("meta");
+  var chartCard = document.getElementById("chartcard");
+  var chartDiv = document.getElementById("chart");
+  var chartNote = document.getElementById("chartnote");
+  var chartBar = document.getElementById("chartbar");
+
+  var state = { answer: null, chartType: "auto" };
+
+  function setStatus(text, isError) {
+    status.textContent = text || "";
+    status.className = "status" + (isError ? " error" : "");
+  }
+
+  function formatCell(value) {
+    if (value === null || value === undefined) return "";
+    if (typeof value === "number") {
+      return value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+    }
+    return String(value);
+  }
+
+  function renderTable(columns, rows) {
+    while (table.firstChild) table.removeChild(table.firstChild);
+    var thead = document.createElement("thead");
+    var headRow = document.createElement("tr");
+    columns.forEach(function (name) {
+      var th = document.createElement("th");
+      th.textContent = name;
+      headRow.appendChild(th);
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    var tbody = document.createElement("tbody");
+    rows.forEach(function (row) {
+      var tr = document.createElement("tr");
+      columns.forEach(function (name) {
+        var td = document.createElement("td");
+        var value = row[name];
+        if (typeof value === "number") td.className = "num";
+        td.textContent = formatCell(value);
+        tr.appendChild(td);
+      });
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody);
+  }
+
+  function renderChart() {
+    var answer = state.answer;
+    if (!answer || !answer.rows.length) {
+      chartCard.classList.add("hidden");
+      return;
+    }
+    var spec = chartFor(answer.columns, answer.rows, state.chartType);
+    chartCard.classList.remove("hidden");
+
+    if (spec.reason) {
+      chartDiv.innerHTML = "";
+      chartNote.textContent = spec.reason;
+      chartNote.classList.remove("hidden");
+      return;
+    }
+
+    chartNote.classList.add("hidden");
+    Plotly.newPlot(chartDiv, tracesFor(spec), layoutFor(spec),
+      { responsive: true, displayModeBar: false });
+  }
+
+  function markActiveType() {
+    Array.prototype.forEach.call(chartBar.children, function (btn) {
+      btn.classList.toggle("on", btn.getAttribute("data-type") === state.chartType);
+    });
+  }
+
+  async function ask() {
+    var question = input.value.trim();
+    if (!question) return;
+    button.disabled = true;
+    setStatus("Writing the query...", false);
+    try {
+      var response = await fetch("/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: question })
+      });
+      var payload = await response.json();
+      if (!response.ok) {
+        setStatus(payload.detail || "Could not answer that.", true);
+        return;
+      }
+      state.answer = payload;
+      state.chartType = "auto";
+      markActiveType();
+
+      sqlPre.textContent = payload.sql;
+      sqlCard.classList.remove("hidden");
+
+      if (!payload.rows.length) {
+        setStatus("That query returned no rows.", false);
+        tableCard.classList.add("hidden");
+        chartCard.classList.add("hidden");
+        return;
+      }
+
+      setStatus("");
+      renderTable(payload.columns, payload.rows);
+      meta.textContent = payload.row_count + " rows, " + payload.attempts + " attempt(s) to get the SQL right.";
+      tableCard.classList.remove("hidden");
+      renderChart();
+    } catch (error) {
+      setStatus("Could not reach the API: " + error.message, true);
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  button.addEventListener("click", ask);
+  input.addEventListener("keydown", function (event) {
+    if (event.key === "Enter") ask();
+  });
+  chartBar.addEventListener("click", function (event) {
+    var btn = event.target.closest("button[data-type]");
+    if (!btn) return;
+    state.chartType = btn.getAttribute("data-type");
+    markActiveType();
+    renderChart();
+  });
+
+  markActiveType();
+}
+
+if (typeof document !== "undefined") {
+  document.addEventListener("DOMContentLoaded", init);
+}
+</script>
+</body>
+</html>

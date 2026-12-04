@@ -1,5 +1,8 @@
+from pathlib import Path
+
 import pandas as pd
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app.agent.agent import answer_question
@@ -8,6 +11,10 @@ from app.database.executor import QueryRejected
 
 
 app = FastAPI(title="AI data analyst", version="0.1.0")
+
+# The HTML screen, served from the same origin as the API so the page can call
+# /ask without CORS and without a second server.
+INDEX = Path(__file__).resolve().parents[1] / "frontend" / "index.html"
 
 
 class AskRequest(BaseModel):
@@ -20,6 +27,12 @@ class AskResponse(BaseModel):
     rows: list[dict]
     row_count: int
     attempts: int
+
+
+@app.get("/", include_in_schema=False)
+def index() -> FileResponse:
+    """The screen. The API docs stay at /docs."""
+    return FileResponse(INDEX)
 
 
 @app.get("/health")
