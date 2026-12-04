@@ -36,6 +36,12 @@ Pandas DataFrame
 Results Table + Interactive Chart
 ```
 
+## Application Preview
+
+![AI Data Analyst Agent dashboard](screenshots/dashboard.webp)
+
+Ask a question in natural language, inspect the generated SQL, review the returned data, and explore it through an interactive chart.
+
 ## Project Structure
 
 ```text
