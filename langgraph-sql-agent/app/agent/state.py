@@ -22,6 +22,7 @@ class AgentState(TypedDict, total= False):
         error: Last execution or validation exception.
         feedback: Error message formatted for the model's retry prompt.
         attempts: Number of SQL generation attempts.
+        previous_sql
     """
 
     question: str
@@ -30,3 +31,4 @@ class AgentState(TypedDict, total= False):
     error: Exception | None
     feedback: str | None
     attempts: int
+    previous_sql: str
